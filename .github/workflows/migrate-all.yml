@@ -1,0 +1,79 @@
+name: migrate-all
+on:
+  workflow_dispatch:
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Split alicesw-books into 21 repos
+        shell: bash
+        env:
+          MIG_TOKEN: ${{ secrets.MIG_TOKEN }}
+        run: |
+          set -e
+          if [ -z "$MIG_TOKEN" ]; then echo "FATAL: secret MIG_TOKEN missing"; exit 1; fi
+          git clone --filter=blob:none --no-checkout --depth 1 https://github.com/v1043386735/alicesw-books.git books
+          cd books
+          git sparse-checkout init --cone
+          declare -A BUCKETS=(
+            [01]="001_序号1-500 002_序号501-1000 003_序号1001-1500 004_序号1501-2000 005_序号2001-2500"
+            [02]="006_序号2501-3000 007_序号3001-3500 008_序号3501-4000 009_序号4001-4500 010_序号4501-5000"
+            [03]="011_序号5001-5500 012_序号5501-6000 013_序号6001-6500 014_序号6501-7000 015_序号7001-7500"
+            [04]="016_序号7501-8000 017_序号8001-8500 018_序号8501-9000 019_序号9001-9500 020_序号9501-10000"
+            [05]="021_序号10001-10500 022_序号10501-11000 023_序号11001-11500 024_序号11501-12000 025_序号12001-12500"
+            [06]="026_序号12501-13000 027_序号13001-13500 028_序号13501-14000 029_序号14001-14500 030_序号14501-15000"
+            [07]="031_序号15001-15500 032_序号15501-16000 033_序号16001-16500 034_序号16501-17000 035_序号17001-17500"
+            [08]="036_序号17501-18000 037_序号18001-18500 038_序号18501-19000 039_序号19001-19500 040_序号19501-20000"
+            [09]="041_序号20001-20500 042_序号20501-21000 043_序号21001-21500 044_序号21501-22000 045_序号22001-22500"
+            [10]="046_序号22501-23000 047_序号23001-23500 048_序号23501-24000 049_序号24001-24500 050_序号24501-25000"
+            [11]="051_序号25001-25500 052_序号25501-26000 053_序号26001-26500 054_序号26501-27000 055_序号27001-27500"
+            [12]="056_序号27501-28000 057_序号28001-28500 058_序号28501-29000 059_序号29001-29500 060_序号29501-30000"
+            [13]="061_序号30001-30500 062_序号30501-31000 063_序号31001-31500 064_序号31501-32000 065_序号32001-32500"
+            [14]="066_序号32501-33000 067_序号33001-33500 068_序号33501-34000 069_序号34001-34500 070_序号34501-35000"
+            [15]="071_序号35001-35500 072_序号35501-36000 073_序号36001-36500 074_序号36501-37000 075_序号37001-37500"
+            [16]="076_序号37501-38000 077_序号38001-38500 078_序号38501-39000 079_序号39001-39500 080_序号39501-40000"
+            [17]="081_序号40001-40500 082_序号40501-41000 083_序号41001-41500 084_序号41501-42000 085_序号42001-42500"
+            [18]="086_序号42501-43000 087_序号43001-43500 088_序号43501-44000 089_序号44001-44500 090_序号44501-45000"
+            [19]="091_序号45001-45500 092_序号45501-46000 093_序号46001-46500 094_序号46501-47000 095_序号47001-47500"
+            [20]="096_序号47501-48000 097_序号48001-48500 098_序号48501-49000 099_序号49001-49500 100_序号49501-50000"
+            [21]="101_序号50001-50103 102_序号50104-50500"
+          )
+          for g in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21; do
+            echo "================ repo $g ================"
+            git sparse-checkout set ${BUCKETS[$g]}
+            git checkout main
+            EPUBS=$(find 爱丽丝书屋 -name '*.epub' | wc -l)
+            TXT_OK=$(test -f 爱丽丝序号书名备份.txt && echo yes || echo no)
+            echo "epubs=$EPUBS backup_txt=$TXT_OK"
+            if [ "$TXT_OK" != "yes" ]; then echo "FATAL: backup txt missing"; exit 1; fi
+            git checkout --orphan split-$g
+            git add 爱丽丝书屋 爱丽丝序号书名备份.txt
+            cat > README.md <<EOF2
+# 爱丽丝书屋书仓分仓 $g/21
+
+由 alicesw-books 分仓而来（原仓过大 raw 服务受限）。
+
+- 本仓含桶: ${BUCKETS[$g]}
+- 爱丽丝序号书名备份.txt: 全102桶索引（桶号全库统一，仓内只有本仓桶）
+EOF2
+            git add README.md
+            git -c user.name="migrate-bot" -c user.email="migrate-bot@users.noreply.github.com" \
+              commit -m "爱丽丝书屋分仓$g: 桶${BUCKETS[$g]} + 序号书名备份txt（部分克隆自alicesw-books）"
+            for t in 1 2 3 4; do
+              # 确保仓存在(403/422=已存在或限速，push再验)
+              CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+                -H "Authorization: Bearer ${MIG_TOKEN}" -H "Accept: application/vnd.github+json" \
+                https://api.github.com/user/repos \
+                -d "{\"name\":\"alicesw-books-${g}\",\"private\":false,\"auto_init\":true,\"description\":\"爱丽丝书屋书仓分仓 ${g}/21\"}")
+              echo "ensure repo ${g}: HTTP ${CODE}"
+              git push -f "https://x-access-token:${MIG_TOKEN}@github.com/v1043386735/alicesw-books-${g}.git" HEAD:main && break
+              echo "push retry $t"; sleep 30
+            done
+            # push核验
+            CNT=$(git ls-remote "https://x-access-token:${MIG_TOKEN}@github.com/v1043386735/alicesw-books-${g}.git" main | wc -l)
+            if [ "$CNT" != "1" ]; then echo "FATAL: push verify failed repo ${g}"; exit 1; fi
+            git checkout main
+          done
+          echo "ALL_DONE"
